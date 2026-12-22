@@ -82,7 +82,9 @@ def test_download_failure_exits_1(fakes, run, tracklist, capsys):
     assert "boom" in capsys.readouterr().err
 
 
-@pytest.mark.xfail(reason="bug conhecido: 1:23:45 é exibido como 83:45")
+@pytest.mark.xfail(
+    reason="bug conhecido: 1:23:45 é exibido como 83:45", strict=True, raises=AssertionError
+)
 def test_lists_hour_long_timestamps(fakes, run, write_tracklist, capsys):
     path = write_tracklist("1:23:45 - Long\n")
 

@@ -64,14 +64,18 @@ def test_passes_expected_options(fake_ydl, base):
     assert "node" in opts["js_runtimes"]
 
 
-def test_removes_stale_temp_files(fake_ydl, base):
-    Path(base + ".webm").write_bytes(b"old")
-    Path(base + ".m4a").write_bytes(b"old")
+def test_removes_stale_temp_files(fake_ydl, base, capsys):
+    for ext in (".mp3", ".webm", ".m4a"):
+        Path(base + ext).write_bytes(b"old")
 
     yas.download_audio("u", output_path=base)
 
     assert not Path(base + ".webm").exists()
     assert not Path(base + ".m4a").exists()
+    assert Path(base + ".mp3").read_bytes() == b"fake mp3"
+    stdout = capsys.readouterr().out
+    for ext in (".mp3", ".webm", ".m4a"):
+        assert f"Removing existing temporary file: {base}{ext}" in stdout
 
 
 def test_download_error_becomes_runtime_error(fake_ydl, base):

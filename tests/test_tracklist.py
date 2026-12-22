@@ -65,7 +65,11 @@ def test_reads_utf8_names(write_tracklist):
     assert yas.parse_tracklist(str(path)) == [(0, "Canção do Mar")]
 
 
-@pytest.mark.xfail(reason="bug conhecido: comentário inline (#) entra no nome da faixa")
+@pytest.mark.xfail(
+    reason="bug conhecido: comentário inline (#) entra no nome da faixa",
+    strict=True,
+    raises=AssertionError,
+)
 def test_inline_comment_is_not_part_of_name(write_tracklist):
     path = write_tracklist("03:45 - Faixa  # nota\n")
 

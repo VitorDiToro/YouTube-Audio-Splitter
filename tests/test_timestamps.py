@@ -22,7 +22,11 @@ def test_rejects_invalid(text):
         yas.parse_timestamp(text)
 
 
-@pytest.mark.xfail(reason="bug conhecido: minutos/segundos >= 60 são aceitos (0:99)")
+@pytest.mark.xfail(
+    reason="bug conhecido: minutos/segundos >= 60 são aceitos (0:99)",
+    strict=True,
+    raises=pytest.fail.Exception,
+)
 def test_rejects_out_of_range_seconds():
     with pytest.raises(ValueError):
         yas.parse_timestamp("0:99")
