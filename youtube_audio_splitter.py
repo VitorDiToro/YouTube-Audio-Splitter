@@ -279,6 +279,26 @@ def split_audio(
     return len(tracks) - successful_tracks
 
 
+def keep_original(audio_file: str, title: str) -> str:
+    """
+    Renames the downloaded audio after the video title, never overwriting a file
+    Returns the new path
+    """
+    # Linux limits file names to 255 bytes; leave room for the suffix
+    short_title = title.encode("utf-8")[:200].decode("utf-8", errors="ignore")
+    name = f"{sanitize_filename(short_title)} (original)"
+
+    source = Path(audio_file)
+    target = source.with_name(f"{name}.mp3")
+    copy_number = 2
+    while target.exists():
+        target = source.with_name(f"{name} ({copy_number}).mp3")
+        copy_number += 1
+
+    source.rename(target)
+    return str(target)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Downloads audio from YouTube and splits into separate tracks",
