@@ -177,6 +177,21 @@ project/
     └── podcast/
 ```
 
+## 🧑‍💻 Development
+
+```bash
+python -m venv .venv
+# activate the venv (Windows: .venv\Scripts\activate, Linux/macOS: source .venv/bin/activate)
+python -m pip install -r requirements-dev.txt
+ruff check .
+ruff format .
+pytest
+```
+
+FFmpeg must be on your PATH for the test suite: the splitting tests cut real audio.
+Every pull request runs lint and the test suite on Linux and Windows (Python 3.10–3.14),
+and both must pass before merging.
+
 ## 🤝 Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request. For major changes, please open an issue first to discuss what you would like to change.
