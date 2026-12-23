@@ -43,8 +43,25 @@ def parse_timestamp(timestamp: str) -> int:
     else:
         raise ValueError(f"Invalid timestamp format: {timestamp}")
 
+    if seconds > 59:
+        raise ValueError(f"seconds can't exceed 59: {timestamp}")
+    # Without hours, long minutes such as 90:00 are valid
+    if len(parts) == 3 and minutes > 59:
+        raise ValueError(f"minutes can't exceed 59 when hours are given: {timestamp}")
+
     total_ms = (hours * 3600 + minutes * 60 + seconds) * 1000
     return total_ms
+
+
+def format_time(ms: int) -> str:
+    """
+    Formats milliseconds as M:SS, or H:MM:SS from one hour on
+    """
+    minutes, seconds = divmod(ms // 1000, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{seconds:02d}"
+    return f"{minutes}:{seconds:02d}"
 
 
 def parse_tracklist(filename: str) -> list[tuple[int, str]]:
@@ -340,8 +357,7 @@ Tracklist format (tracks.txt):
         tracks = parse_tracklist(args.tracklist)
         print(f"✓ Found {len(tracks)} tracks:")
         for timestamp, name in tracks:
-            time_str = f"{timestamp // 60000}:{(timestamp // 1000) % 60:02d}"
-            print(f"  {time_str} - {name}")
+            print(f"  {format_time(timestamp)} - {name}")
 
         # 2. Download the audio ONCE, into the output directory
         print("\nStep 2: Downloading audio from YouTube (this happens only once)...")
