@@ -17,7 +17,7 @@ def fakes(monkeypatch, tmp_path):
         if state.download_error is not None:
             raise state.download_error
         temp_file.write_bytes(b"fake mp3")
-        return str(temp_file)
+        return str(temp_file), "Video"
 
     def fake_split(*args, **kwargs):
         state.split_calls.append((args, kwargs))

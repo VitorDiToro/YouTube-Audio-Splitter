@@ -123,19 +123,20 @@ def youtube_runtime_options() -> dict:
     return {"js_runtimes": runtimes}
 
 
-def download_audio(url: str, output_path: str = "audio_temp", quality: str = "320") -> str:
+def download_audio(
+    url: str, output_path: str = "audio_temp", quality: str = "320"
+) -> tuple[str, str]:
     """
     Downloads audio from YouTube using yt-dlp (ONLY ONCE)
-    Returns the path of the downloaded file
+    Returns the path of the downloaded file and the video title
     """
     runtime_options = youtube_runtime_options()
 
-    # Clean up any existing temporary file
-    temp_files = [f"{output_path}.mp3", f"{output_path}.webm", f"{output_path}.m4a"]
-    for temp_file in temp_files:
-        if os.path.exists(temp_file):
-            print(f"Removing existing temporary file: {temp_file}")
-            os.remove(temp_file)
+    # Clean up temporary files left by an interrupted run
+    temp_base = Path(output_path)
+    for temp_file in temp_base.parent.glob(f"{temp_base.name}.*"):
+        print(f"Removing existing temporary file: {temp_file}")
+        temp_file.unlink()
 
     ydl_opts = {
         **runtime_options,
@@ -148,7 +149,8 @@ def download_audio(url: str, output_path: str = "audio_temp", quality: str = "32
                 "preferredquality": quality,
             }
         ],
-        "outtmpl": f"{output_path}.%(ext)s",
+        # "%" is special in yt-dlp templates, and the path includes the user's folder
+        "outtmpl": f"{output_path.replace('%', '%%')}.%(ext)s",
         "quiet": False,
         "no_warnings": False,
         "progress_hooks": [
@@ -168,7 +170,7 @@ def download_audio(url: str, output_path: str = "audio_temp", quality: str = "32
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=True)
-            video_title = info.get("title", "Unknown")
+            video_title = info.get("title") or "Unknown"
             print(f"\nVideo title: {video_title}")
     except yt_dlp.utils.DownloadError as e:
         raise RuntimeError(
@@ -189,7 +191,7 @@ def download_audio(url: str, output_path: str = "audio_temp", quality: str = "32
     file_size = os.path.getsize(audio_file) / (1024 * 1024)  # Convert to MB
     print(f"Downloaded file size: {file_size:.2f} MB")
 
-    return audio_file
+    return audio_file, video_title
 
 
 def split_audio(
@@ -320,7 +322,7 @@ Tracklist format (tracks.txt):
 
         # 2. Download the audio ONCE
         print("\nStep 2: Downloading audio from YouTube (this happens only once)...")
-        audio_file = download_audio(args.url, quality=args.quality)
+        audio_file, _ = download_audio(args.url, quality=args.quality)
         print("✓ Download completed!")
 
         # 3. Split the audio into tracks
