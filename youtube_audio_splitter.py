@@ -199,10 +199,11 @@ def split_audio(
     tracks: list[tuple[int, str]],
     output_dir: str = "output",
     bitrate: str = "320k",
-):
+) -> int:
     """
     Splits the SINGLE downloaded audio file into separate tracks based on timestamps
     All output files are saved in the specified output directory
+    Returns the number of tracks that were NOT saved
     """
     # Ensure output directory exists
     output_path = Path(output_dir)
@@ -274,6 +275,8 @@ def split_audio(
     print(f"Process completed! {successful_tracks}/{len(tracks)} tracks saved.")
     print(f"Output directory: {output_path.absolute()}")
     print(f"{'=' * 60}")
+
+    return len(tracks) - successful_tracks
 
 
 def main():
