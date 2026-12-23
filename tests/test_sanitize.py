@@ -19,3 +19,7 @@ def test_only_invalid_becomes_untitled():
 
 def test_preserves_unicode():
     assert yas.sanitize_filename("Canção Ñandú 東京") == "Canção Ñandú 東京"
+
+
+def test_gate_probe():
+    assert False, "temporary: proves ci-ok blocks a failing test"
