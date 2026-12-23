@@ -129,6 +129,18 @@ The tracklist file supports various formats:
 1:23:45 - Long Track       # Supports hours
 ```
 
+### Comments need a `#`
+
+Anything that is not a track must be marked as a comment with `#`, or the script stops:
+
+- **Whole line:** start the line with `#`, as in `# Side B`.
+- **After a track name:** put a space before and after the `#`, as in `3:45 - Song  # live version`.
+  Without both spaces, the `#` is part of the name: `Track #1` stays `Track #1`.
+
+If any line is neither a valid track nor a comment, the script lists all the invalid lines and
+exits with code 1 before downloading anything. This also catches typos such as `0:99` or `1:75:00`.
+Minutes above 59 are fine when there are no hours: `90:00` is the same as `1:30:00`.
+
 ## 🎯 Use Cases
 
 - **📀 Album Splits** - Split full album uploads into individual tracks
