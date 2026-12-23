@@ -43,21 +43,41 @@ def parse_timestamp(timestamp: str) -> int:
     else:
         raise ValueError(f"Invalid timestamp format: {timestamp}")
 
+    if seconds > 59:
+        raise ValueError(f"seconds can't exceed 59: {timestamp}")
+    # Without hours, long minutes such as 90:00 are valid
+    if len(parts) == 3 and minutes > 59:
+        raise ValueError(f"minutes can't exceed 59 when hours are given: {timestamp}")
+
     total_ms = (hours * 3600 + minutes * 60 + seconds) * 1000
     return total_ms
+
+
+def format_time(ms: int) -> str:
+    """
+    Formats milliseconds as M:SS, or H:MM:SS from one hour on
+    """
+    minutes, seconds = divmod(ms // 1000, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{seconds:02d}"
+    return f"{minutes}:{seconds:02d}"
 
 
 def parse_tracklist(filename: str) -> list[tuple[int, str]]:
     """
     Reads text file and extracts timestamps and track names
     Returns list of tuples (timestamp_ms, track_name)
+    Raises ValueError listing every invalid line
     """
     tracks = []
+    invalid_lines = []
 
     if not os.path.exists(filename):
         raise FileNotFoundError(f"Tracklist file not found: {filename}")
 
-    with open(filename, encoding="utf-8") as f:
+    # utf-8-sig also accepts files without a BOM
+    with open(filename, encoding="utf-8-sig") as f:
         line_number = 0
         for line in f:
             line_number += 1
@@ -71,9 +91,13 @@ def parse_tracklist(filename: str) -> list[tuple[int, str]]:
             if line.startswith("#"):
                 continue
 
+            # Drop inline comments: "#" with spaces around it, so "Track #1" is kept
+            content = re.split(r"\s#\s", line, maxsplit=1)[0]
+
             # Regex to capture timestamp and track name
             # Supports different separators: -, |, :, etc
-            match = re.match(r"(\d{1,2}:\d{2}(?::\d{2})?)\s*[-–—|:]\s*(.+)", line)
+            # (?!:\d) keeps a typo like 1:23:4 from being read as 1:23
+            match = re.match(r"(\d{1,2}:\d{2}(?::\d{2})?)(?!:\d)\s*[-–—|:]\s*(.+)", content)
             if match:
                 timestamp_str = match.group(1)
                 track_name = match.group(2).strip()
@@ -85,9 +109,16 @@ def parse_tracklist(filename: str) -> list[tuple[int, str]]:
                     timestamp_ms = parse_timestamp(timestamp_str)
                     tracks.append((timestamp_ms, track_name))
                 except ValueError as e:
-                    print(f"Warning: Skipping line {line_number}: {e}")
+                    invalid_lines.append(f"  Line {line_number}: {line} ({e})")
             else:
-                print(f"Warning: Invalid format on line {line_number}: {line}")
+                invalid_lines.append(f"  Line {line_number}: {line} (expected: TIMESTAMP - NAME)")
+
+    if invalid_lines:
+        raise ValueError(
+            "Invalid lines in the tracklist:\n"
+            + "\n".join(invalid_lines)
+            + "\nFix them, or start the line with # if it is a comment."
+        )
 
     if not tracks:
         raise ValueError("No valid tracks found in the tracklist file")
@@ -340,8 +371,7 @@ Tracklist format (tracks.txt):
         tracks = parse_tracklist(args.tracklist)
         print(f"✓ Found {len(tracks)} tracks:")
         for timestamp, name in tracks:
-            time_str = f"{timestamp // 60000}:{(timestamp // 1000) % 60:02d}"
-            print(f"  {time_str} - {name}")
+            print(f"  {format_time(timestamp)} - {name}")
 
         # 2. Download the audio ONCE, into the output directory
         print("\nStep 2: Downloading audio from YouTube (this happens only once)...")
