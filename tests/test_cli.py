@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -9,22 +10,29 @@ import youtube_audio_splitter as yas
 @pytest.fixture
 def fakes(monkeypatch, tmp_path):
     """Replace download_audio and split_audio with recorders."""
-    state = SimpleNamespace(download_calls=[], split_calls=[], download_error=None)
-    temp_file = tmp_path / "audio_temp.mp3"
+    state = SimpleNamespace(
+        download_calls=[], split_calls=[], download_error=None, split_error=None, missing=0
+    )
+    out = tmp_path / "output"
 
     def fake_download(*args, **kwargs):
         state.download_calls.append((args, kwargs))
         if state.download_error is not None:
             raise state.download_error
+        temp_file = Path(kwargs["output_path"] + ".mp3")
         temp_file.write_bytes(b"fake mp3")
         return str(temp_file), "Video"
 
     def fake_split(*args, **kwargs):
         state.split_calls.append((args, kwargs))
+        if state.split_error is not None:
+            raise state.split_error
+        return state.missing
 
     monkeypatch.setattr(yas, "download_audio", fake_download)
     monkeypatch.setattr(yas, "split_audio", fake_split)
-    state.temp_file = temp_file
+    state.temp_file = out / "audio_temp.mp3"
+    state.original = out / "Video (original).mp3"
     return state
 
 
@@ -53,16 +61,93 @@ def test_invalid_tracklist_exits_before_download(fakes, run, write_tracklist, ca
     assert "Error" in capsys.readouterr().err
 
 
-def test_removes_temp_file_by_default(fakes, run, tracklist):
+def test_removes_audio_when_all_tracks_are_saved(fakes, run, tracklist, capsys):
     run("u", tracklist)
 
     assert not fakes.temp_file.exists()
+    assert not fakes.original.exists()
+    assert "All done" in capsys.readouterr().out
 
 
-def test_keep_original_flag(fakes, run, tracklist):
+def test_keep_original_flag(fakes, run, tracklist, capsys):
     run("u", tracklist, "-k")
 
+    assert not fakes.temp_file.exists()
+    assert fakes.original.exists()
+    assert fakes.original.name in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("flags", [[], ["-k"]])
+@pytest.mark.parametrize("missing", [1, 2])
+def test_missing_tracks_keep_audio_and_exit_1(fakes, run, tracklist, capsys, flags, missing):
+    fakes.missing = missing
+
+    with pytest.raises(SystemExit) as excinfo:
+        run("u", tracklist, *flags)
+
+    captured = capsys.readouterr()
+    assert excinfo.value.code == 1
+    assert fakes.original.exists()
+    assert "All done" not in captured.out
+    assert f"{missing} of 2 tracks were not saved" in captured.err
+    assert fakes.original.name in captured.out
+
+
+def test_unreadable_audio_is_kept(fakes, run, tracklist, capsys):
+    fakes.split_error = Exception("Failed to load audio file: bad")
+
+    with pytest.raises(SystemExit) as excinfo:
+        run("u", tracklist)
+
+    assert excinfo.value.code == 1
+    assert fakes.original.exists()
+    assert "Failed to load audio file" in capsys.readouterr().err
+
+
+def test_second_run_preserves_kept_original(fakes, run, tracklist):
+    run("u", tracklist, "-k")
+    fakes.original.write_bytes(b"first")
+
+    run("u", tracklist, "-k")
+
+    assert fakes.original.read_bytes() == b"first"
+    assert fakes.original.with_name("Video (original) (2).mp3").exists()
+
+
+def test_failed_download_preserves_kept_original(fakes, run, tracklist):
+    run("u", tracklist, "-k")
+    fakes.download_error = RuntimeError("boom")
+
+    with pytest.raises(SystemExit):
+        run("u", tracklist)
+
+    assert fakes.original.exists()
+
+
+def test_rename_failure_warns_and_exits_1(fakes, run, tracklist, capsys, monkeypatch):
+    def fail(*args):
+        raise OSError("locked")
+
+    monkeypatch.setattr(yas, "keep_original", fail)
+
+    with pytest.raises(SystemExit) as excinfo:
+        run("u", tracklist, "-k")
+
+    captured = capsys.readouterr()
+    assert excinfo.value.code == 1
     assert fakes.temp_file.exists()
+    assert fakes.temp_file.name in captured.err
+    assert "next run" in captured.err
+    assert "All done" not in captured.out
+
+
+def test_old_temp_file_in_current_dir_is_untouched(fakes, run, tracklist, tmp_path):
+    old = tmp_path / "audio_temp.mp3"
+    old.write_bytes(b"old")
+
+    run("u", tracklist)
+
+    assert old.read_bytes() == b"old"
 
 
 def test_quality_is_forwarded(fakes, run, tracklist):

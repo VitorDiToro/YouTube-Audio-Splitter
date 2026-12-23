@@ -322,7 +322,7 @@ Tracklist format (tracks.txt):
         "-k",
         "--keep-original",
         action="store_true",
-        help="Keep the original audio file after splitting",
+        help="Keep the original audio in the output directory after splitting",
     )
     parser.add_argument(
         "-q",
@@ -343,22 +343,46 @@ Tracklist format (tracks.txt):
             time_str = f"{timestamp // 60000}:{(timestamp // 1000) % 60:02d}"
             print(f"  {time_str} - {name}")
 
-        # 2. Download the audio ONCE
+        # 2. Download the audio ONCE, into the output directory
         print("\nStep 2: Downloading audio from YouTube (this happens only once)...")
-        audio_file, _ = download_audio(args.url, quality=args.quality)
+        output_dir = Path(args.output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        audio_file, title = download_audio(
+            args.url, output_path=str(output_dir / "audio_temp"), quality=args.quality
+        )
         print("✓ Download completed!")
 
         # 3. Split the audio into tracks
         print("\nStep 3: Splitting audio into individual tracks...")
-        split_audio(audio_file, tracks, args.output_dir, bitrate=f"{args.quality}k")
+        failed = False
+        try:
+            missing = split_audio(audio_file, tracks, args.output_dir, bitrate=f"{args.quality}k")
+            if missing:
+                failed = True
+                print(f"\n✗ {missing} of {len(tracks)} tracks were not saved.", file=sys.stderr)
+        except Exception as e:
+            failed = True
+            print(f"\n✗ Error: {e}", file=sys.stderr)
 
-        # 4. Clean up: Remove temporary file if requested
-        if not args.keep_original:
+        # 4. Delete the audio only if nothing is missing and the user didn't ask to keep it
+        if failed or args.keep_original:
+            try:
+                print(f"\nOriginal audio kept at: {keep_original(audio_file, title)}")
+            except OSError as e:
+                failed = True
+                print(
+                    f"\n✗ Could not rename the original audio: {e}\n"
+                    f"It is still at {audio_file}, but the next run using this "
+                    "output directory will delete it. Move it if you need it.",
+                    file=sys.stderr,
+                )
+        else:
             print(f"\nRemoving temporary file: {audio_file}")
             os.remove(audio_file)
             print("✓ Cleanup completed!")
-        else:
-            print(f"\nOriginal file kept at: {audio_file}")
+
+        if failed:
+            sys.exit(1)
 
         print("\n✓ All done! Enjoy your music! 🎵")
 
