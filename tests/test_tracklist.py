@@ -26,11 +26,27 @@ def test_sorts_by_timestamp(write_tracklist):
     assert yas.parse_tracklist(str(path)) == [(0, "A"), (120_000, "B")]
 
 
-def test_warns_on_invalid_line(write_tracklist, capsys):
-    path = write_tracklist("0:00 - A\nlixo\n")
+def test_lists_every_invalid_line(write_tracklist):
+    path = write_tracklist("0:00 - A\nLado B\n0:99 - B\n\n2:00 - C\n1:75:00 - D\n")
 
-    assert yas.parse_tracklist(str(path)) == [(0, "A")]
-    assert "Invalid format on line 2" in capsys.readouterr().out
+    with pytest.raises(ValueError) as excinfo:
+        yas.parse_tracklist(str(path))
+
+    message = str(excinfo.value)
+    assert "Line 2: Lado B" in message
+    assert "Line 3: 0:99 - B" in message
+    assert "Line 6: 1:75:00 - D" in message
+    assert "Line 1" not in message
+    assert "Line 5" not in message
+    assert "#" in message
+
+
+@pytest.mark.parametrize("line", ["1:23:4 - Faixa", "3:45 - # nota", "3:45 -", "1:00 Faixa"])
+def test_malformed_lines_are_invalid(write_tracklist, line):
+    path = write_tracklist(f"0:00 - A\n{line}\n")
+
+    with pytest.raises(ValueError, match="Line 2"):
+        yas.parse_tracklist(str(path))
 
 
 def test_warns_on_duplicate_timestamp(write_tracklist, capsys):
@@ -65,15 +81,38 @@ def test_reads_utf8_names(write_tracklist):
     assert yas.parse_tracklist(str(path)) == [(0, "Canção do Mar")]
 
 
-@pytest.mark.xfail(
-    reason="bug conhecido: comentário inline (#) entra no nome da faixa",
-    strict=True,
-    raises=AssertionError,
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("Faixa  # nota", "Faixa"),
+        ("Faixa\t#\tnota", "Faixa"),
+        ("Symphony #5 # live", "Symphony #5"),
+        ("Track #1", "Track #1"),
+        ("Faixa #nota", "Faixa #nota"),
+        ("C# Minor", "C# Minor"),
+    ],
 )
-def test_inline_comment_is_not_part_of_name(write_tracklist):
-    path = write_tracklist("03:45 - Faixa  # nota\n")
+def test_inline_comment_needs_spaces_around_hash(write_tracklist, text, name):
+    path = write_tracklist(f"03:45 - {text}\n")
 
-    assert yas.parse_tracklist(str(path)) == [(225_000, "Faixa")]
+    assert yas.parse_tracklist(str(path)) == [(225_000, name)]
+
+
+@pytest.mark.parametrize("text", ["0:00 - A\n1:00 - B\n", "# comment\n0:00 - A\n1:00 - B\n"])
+def test_reads_utf8_with_bom(tmp_path, text):
+    path = tmp_path / "bom.txt"
+    path.write_text(text, encoding="utf-8-sig")
+
+    assert yas.parse_tracklist(str(path)) == [(0, "A"), (60_000, "B")]
+
+
+def test_reads_readme_example(write_tracklist):
+    readme = Path(yas.__file__).with_name("README.md").read_text(encoding="utf-8")
+    example = readme.split("## 📝 Tracklist Format")[1].split("```")[1]
+
+    names = [name for _, name in yas.parse_tracklist(str(write_tracklist(example)))]
+
+    assert names == ["First Track", "Second Track", "Third Track", "Fourth Track", "Long Track"]
 
 
 def test_tests_run_inside_tmp_path(tmp_path):

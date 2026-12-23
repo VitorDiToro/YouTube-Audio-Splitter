@@ -68,13 +68,16 @@ def parse_tracklist(filename: str) -> list[tuple[int, str]]:
     """
     Reads text file and extracts timestamps and track names
     Returns list of tuples (timestamp_ms, track_name)
+    Raises ValueError listing every invalid line
     """
     tracks = []
+    invalid_lines = []
 
     if not os.path.exists(filename):
         raise FileNotFoundError(f"Tracklist file not found: {filename}")
 
-    with open(filename, encoding="utf-8") as f:
+    # utf-8-sig also accepts files without a BOM
+    with open(filename, encoding="utf-8-sig") as f:
         line_number = 0
         for line in f:
             line_number += 1
@@ -88,9 +91,13 @@ def parse_tracklist(filename: str) -> list[tuple[int, str]]:
             if line.startswith("#"):
                 continue
 
+            # Drop inline comments: "#" with spaces around it, so "Track #1" is kept
+            content = re.split(r"\s#\s", line, maxsplit=1)[0]
+
             # Regex to capture timestamp and track name
             # Supports different separators: -, |, :, etc
-            match = re.match(r"(\d{1,2}:\d{2}(?::\d{2})?)\s*[-–—|:]\s*(.+)", line)
+            # (?!:\d) keeps a typo like 1:23:4 from being read as 1:23
+            match = re.match(r"(\d{1,2}:\d{2}(?::\d{2})?)(?!:\d)\s*[-–—|:]\s*(.+)", content)
             if match:
                 timestamp_str = match.group(1)
                 track_name = match.group(2).strip()
@@ -102,9 +109,16 @@ def parse_tracklist(filename: str) -> list[tuple[int, str]]:
                     timestamp_ms = parse_timestamp(timestamp_str)
                     tracks.append((timestamp_ms, track_name))
                 except ValueError as e:
-                    print(f"Warning: Skipping line {line_number}: {e}")
+                    invalid_lines.append(f"  Line {line_number}: {line} ({e})")
             else:
-                print(f"Warning: Invalid format on line {line_number}: {line}")
+                invalid_lines.append(f"  Line {line_number}: {line} (expected: TIMESTAMP - NAME)")
+
+    if invalid_lines:
+        raise ValueError(
+            "Invalid lines in the tracklist:\n"
+            + "\n".join(invalid_lines)
+            + "\nFix them, or start the line with # if it is a comment."
+        )
 
     if not tracks:
         raise ValueError("No valid tracks found in the tracklist file")

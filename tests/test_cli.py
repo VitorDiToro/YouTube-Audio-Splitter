@@ -150,6 +150,17 @@ def test_old_temp_file_in_current_dir_is_untouched(fakes, run, tracklist, tmp_pa
     assert old.read_bytes() == b"old"
 
 
+def test_invalid_line_exits_before_download(fakes, run, write_tracklist, capsys):
+    path = write_tracklist("0:00 - A\n0:99 - B\n")
+
+    with pytest.raises(SystemExit) as excinfo:
+        run("u", str(path))
+
+    assert excinfo.value.code == 1
+    assert fakes.download_calls == []
+    assert "Line 2" in capsys.readouterr().err
+
+
 def test_quality_is_forwarded(fakes, run, tracklist):
     run("u", tracklist, "-q", "192")
 
