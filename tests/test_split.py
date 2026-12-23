@@ -58,3 +58,32 @@ def test_skips_track_past_end(sine_mp3, out, capsys):
     stdout = capsys.readouterr().out
     assert "exceeds audio duration" in stdout
     assert "1/2 tracks saved" in stdout
+
+
+def test_returns_zero_when_all_tracks_are_saved(sine_mp3, out):
+    assert yas.split_audio(str(sine_mp3), [(0, "A"), (3000, "B")], str(out), "128k") == 0
+
+
+def test_counts_track_past_end_as_missing(sine_mp3, out):
+    assert yas.split_audio(str(sine_mp3), [(0, "A"), (20_000, "Late")], str(out), "128k") == 1
+
+
+def test_counts_duplicate_timestamp_as_missing(sine_mp3, out):
+    tracks = [(0, "A"), (3000, "B"), (3000, "C")]
+
+    assert yas.split_audio(str(sine_mp3), tracks, str(out), "128k") == 1
+    assert sorted(os.listdir(out)) == ["01 - A.mp3", "03 - C.mp3"]
+
+
+def test_export_failure_is_counted_and_does_not_stop(sine_mp3, out, monkeypatch):
+    real_export = AudioSegment.export
+
+    def flaky_export(self, path, *args, **kwargs):
+        if "01 - A" in str(path):
+            raise OSError("disk full")
+        return real_export(self, path, *args, **kwargs)
+
+    monkeypatch.setattr(AudioSegment, "export", flaky_export)
+
+    assert yas.split_audio(str(sine_mp3), [(0, "A"), (3000, "B")], str(out), "128k") == 1
+    assert "02 - B.mp3" in os.listdir(out)

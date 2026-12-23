@@ -100,7 +100,11 @@ python youtube_audio_splitter.py "URL" tracks.txt -k
 | `tracklist` | Text file with timestamps | Required |
 | `-o, --output-dir` | Output directory name | `output` |
 | `-q, --quality` | MP3 bitrate (128/192/256/320) | `320` |
-| `-k, --keep-original` | Keep the complete audio file | `False` |
+| `-k, --keep-original` | Keep the complete audio as `<video title> (original).mp3` in the output directory | `False` |
+
+If any track can't be saved, the complete audio is kept in the output directory even
+without `-k`, and the script exits with code 1. This includes tracks that start after the
+end of the audio and tracks with duplicate timestamps. An existing original is never overwritten.
 
 
 ### ⚠️ Important Notes

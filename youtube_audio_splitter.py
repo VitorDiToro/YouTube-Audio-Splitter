@@ -123,19 +123,20 @@ def youtube_runtime_options() -> dict:
     return {"js_runtimes": runtimes}
 
 
-def download_audio(url: str, output_path: str = "audio_temp", quality: str = "320") -> str:
+def download_audio(
+    url: str, output_path: str = "audio_temp", quality: str = "320"
+) -> tuple[str, str]:
     """
     Downloads audio from YouTube using yt-dlp (ONLY ONCE)
-    Returns the path of the downloaded file
+    Returns the path of the downloaded file and the video title
     """
     runtime_options = youtube_runtime_options()
 
-    # Clean up any existing temporary file
-    temp_files = [f"{output_path}.mp3", f"{output_path}.webm", f"{output_path}.m4a"]
-    for temp_file in temp_files:
-        if os.path.exists(temp_file):
-            print(f"Removing existing temporary file: {temp_file}")
-            os.remove(temp_file)
+    # Clean up temporary files left by an interrupted run
+    temp_base = Path(output_path)
+    for temp_file in temp_base.parent.glob(f"{temp_base.name}.*"):
+        print(f"Removing existing temporary file: {temp_file}")
+        temp_file.unlink()
 
     ydl_opts = {
         **runtime_options,
@@ -148,7 +149,8 @@ def download_audio(url: str, output_path: str = "audio_temp", quality: str = "32
                 "preferredquality": quality,
             }
         ],
-        "outtmpl": f"{output_path}.%(ext)s",
+        # "%" is special in yt-dlp templates, and the path includes the user's folder
+        "outtmpl": f"{output_path.replace('%', '%%')}.%(ext)s",
         "quiet": False,
         "no_warnings": False,
         "progress_hooks": [
@@ -168,7 +170,7 @@ def download_audio(url: str, output_path: str = "audio_temp", quality: str = "32
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=True)
-            video_title = info.get("title", "Unknown")
+            video_title = info.get("title") or "Unknown"
             print(f"\nVideo title: {video_title}")
     except yt_dlp.utils.DownloadError as e:
         raise RuntimeError(
@@ -189,7 +191,7 @@ def download_audio(url: str, output_path: str = "audio_temp", quality: str = "32
     file_size = os.path.getsize(audio_file) / (1024 * 1024)  # Convert to MB
     print(f"Downloaded file size: {file_size:.2f} MB")
 
-    return audio_file
+    return audio_file, video_title
 
 
 def split_audio(
@@ -197,10 +199,11 @@ def split_audio(
     tracks: list[tuple[int, str]],
     output_dir: str = "output",
     bitrate: str = "320k",
-):
+) -> int:
     """
     Splits the SINGLE downloaded audio file into separate tracks based on timestamps
     All output files are saved in the specified output directory
+    Returns the number of tracks that were NOT saved
     """
     # Ensure output directory exists
     output_path = Path(output_dir)
@@ -273,6 +276,28 @@ def split_audio(
     print(f"Output directory: {output_path.absolute()}")
     print(f"{'=' * 60}")
 
+    return len(tracks) - successful_tracks
+
+
+def keep_original(audio_file: str, title: str) -> str:
+    """
+    Renames the downloaded audio after the video title, never overwriting a file
+    Returns the new path
+    """
+    # Linux limits file names to 255 bytes; leave room for the suffix
+    short_title = title.encode("utf-8")[:200].decode("utf-8", errors="ignore")
+    name = f"{sanitize_filename(short_title)} (original)"
+
+    source = Path(audio_file)
+    target = source.with_name(f"{name}.mp3")
+    copy_number = 2
+    while target.exists():
+        target = source.with_name(f"{name} ({copy_number}).mp3")
+        copy_number += 1
+
+    source.rename(target)
+    return str(target)
+
 
 def main():
     parser = argparse.ArgumentParser(
@@ -297,7 +322,7 @@ Tracklist format (tracks.txt):
         "-k",
         "--keep-original",
         action="store_true",
-        help="Keep the original audio file after splitting",
+        help="Keep the original audio in the output directory after splitting",
     )
     parser.add_argument(
         "-q",
@@ -318,22 +343,46 @@ Tracklist format (tracks.txt):
             time_str = f"{timestamp // 60000}:{(timestamp // 1000) % 60:02d}"
             print(f"  {time_str} - {name}")
 
-        # 2. Download the audio ONCE
+        # 2. Download the audio ONCE, into the output directory
         print("\nStep 2: Downloading audio from YouTube (this happens only once)...")
-        audio_file = download_audio(args.url, quality=args.quality)
+        output_dir = Path(args.output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        audio_file, title = download_audio(
+            args.url, output_path=str(output_dir / "audio_temp"), quality=args.quality
+        )
         print("✓ Download completed!")
 
         # 3. Split the audio into tracks
         print("\nStep 3: Splitting audio into individual tracks...")
-        split_audio(audio_file, tracks, args.output_dir, bitrate=f"{args.quality}k")
+        failed = False
+        try:
+            missing = split_audio(audio_file, tracks, args.output_dir, bitrate=f"{args.quality}k")
+            if missing:
+                failed = True
+                print(f"\n✗ {missing} of {len(tracks)} tracks were not saved.", file=sys.stderr)
+        except Exception as e:
+            failed = True
+            print(f"\n✗ Error: {e}", file=sys.stderr)
 
-        # 4. Clean up: Remove temporary file if requested
-        if not args.keep_original:
+        # 4. Delete the audio only if nothing is missing and the user didn't ask to keep it
+        if failed or args.keep_original:
+            try:
+                print(f"\nOriginal audio kept at: {keep_original(audio_file, title)}")
+            except OSError as e:
+                failed = True
+                print(
+                    f"\n✗ Could not rename the original audio: {e}\n"
+                    f"It is still at {audio_file}, but the next run using this "
+                    "output directory will delete it. Move it if you need it.",
+                    file=sys.stderr,
+                )
+        else:
             print(f"\nRemoving temporary file: {audio_file}")
             os.remove(audio_file)
             print("✓ Cleanup completed!")
-        else:
-            print(f"\nOriginal file kept at: {audio_file}")
+
+        if failed:
+            sys.exit(1)
 
         print("\n✓ All done! Enjoy your music! 🎵")
 
