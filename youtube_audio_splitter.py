@@ -5,6 +5,7 @@ Downloads audio from YouTube videos and splits them into separate tracks
 """
 
 import argparse
+import io
 import os
 import re
 import shutil
@@ -364,6 +365,12 @@ Tracklist format (tracks.txt):
     )
 
     args = parser.parse_args()
+
+    # Redirected output may use an encoding without "✓" or the track names (cp1252 on
+    # Windows): write those characters as escape codes instead of crashing
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
 
     try:
         # 1. Parse the tracklist FIRST to validate before downloading

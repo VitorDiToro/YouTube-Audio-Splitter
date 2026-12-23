@@ -1,3 +1,4 @@
+import io
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -159,6 +160,27 @@ def test_invalid_line_exits_before_download(fakes, run, write_tracklist, capsys)
     assert excinfo.value.code == 1
     assert fakes.download_calls == []
     assert "Line 2" in capsys.readouterr().err
+
+
+def test_output_encoding_without_the_characters(fakes, run, write_tracklist, monkeypatch):
+    """Redirected output on Windows uses cp1252, which has no "✓" or Japanese."""
+    path = write_tracklist("0:00 - 音楽\n1:00 - Canção\n")
+    fakes.missing = 1
+    out, err = (io.TextIOWrapper(io.BytesIO(), encoding="cp1252") for _ in range(2))
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+
+    with pytest.raises(SystemExit):
+        run("u", str(path))
+
+    out.flush()
+    err.flush()
+    stdout = out.buffer.getvalue().decode("cp1252")
+    assert len(fakes.split_calls) == 1
+    assert "\\u2713 Found 2 tracks" in stdout
+    assert "\\u97f3\\u697d" in stdout
+    assert "Canção" in stdout
+    assert "1 of 2 tracks were not saved" in err.buffer.getvalue().decode("cp1252")
 
 
 def test_quality_is_forwarded(fakes, run, tracklist):
