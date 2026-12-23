@@ -1,0 +1,30 @@
+version: 2
+
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    # requirements.txt uses ">=": raise the minimum on every release, otherwise
+    # existing installs would never be asked to upgrade yt-dlp.
+    versioning-strategy: increase
+    commit-message:
+      prefix: chore
+    groups:
+      # Runtime dependencies stay ungrouped, so a failing linter update never
+      # holds back a yt-dlp one.
+      dev-tools:
+        patterns:
+          - pytest
+          - ruff
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore
+    groups:
+      github-actions:
+        patterns:
+          - "*"
