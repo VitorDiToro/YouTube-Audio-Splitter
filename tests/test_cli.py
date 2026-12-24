@@ -20,8 +20,8 @@ def fakes(monkeypatch, tmp_path):
         state.download_calls.append((args, kwargs))
         if state.download_error is not None:
             raise state.download_error
-        temp_file = Path(kwargs["output_path"] + ".mp3")
-        temp_file.write_bytes(b"fake mp3")
+        temp_file = Path(kwargs["output_path"] + ".webm")
+        temp_file.write_bytes(b"fake webm")
         return str(temp_file), "Video"
 
     def fake_split(*args, **kwargs):
@@ -32,8 +32,8 @@ def fakes(monkeypatch, tmp_path):
 
     monkeypatch.setattr(yas, "download_audio", fake_download)
     monkeypatch.setattr(yas, "split_audio", fake_split)
-    state.temp_file = out / "audio_temp.mp3"
-    state.original = out / "Video (original).mp3"
+    state.temp_file = out / "audio_temp.webm"
+    state.original = out / "Video (original).webm"
     return state
 
 
@@ -112,7 +112,7 @@ def test_second_run_preserves_kept_original(fakes, run, tracklist):
     run("u", tracklist, "-k")
 
     assert fakes.original.read_bytes() == b"first"
-    assert fakes.original.with_name("Video (original) (2).mp3").exists()
+    assert fakes.original.with_name("Video (original) (2).webm").exists()
 
 
 def test_failed_download_preserves_kept_original(fakes, run, tracklist):
@@ -183,10 +183,10 @@ def test_output_encoding_without_the_characters(fakes, run, write_tracklist, mon
     assert "1 of 2 tracks were not saved" in err.buffer.getvalue().decode("cp1252")
 
 
-def test_quality_is_forwarded(fakes, run, tracklist):
+def test_quality_is_forwarded_to_split_only(fakes, run, tracklist):
     run("u", tracklist, "-q", "192")
 
-    assert fakes.download_calls[0][1]["quality"] == "192"
+    assert "quality" not in fakes.download_calls[0][1]
     assert fakes.split_calls[0][1]["bitrate"] == "192k"
 
 

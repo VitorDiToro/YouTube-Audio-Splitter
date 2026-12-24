@@ -14,15 +14,14 @@
 - **🎨 Customizable Quality** - Choose from 128, 192, 256, or 320 kbps MP3
 - **📁 Organized Output** - Automatically numbers tracks and creates output directories
 - **🌍 Unicode Support** - Handles international characters in track names
-- **⚡ Efficient** - Uses pydub for fast audio processing
+- **⚡ Efficient** - Slices each track once with FFmpeg, without loading the whole file in memory
 
 ## 📋 Requirements
 
 - Python 3.10+
 - Deno >= 2.3.0 or Node.js >= 22 (on PATH)
-- FFmpeg
+- FFmpeg (with ffprobe)
 - yt-dlp
-- pydub
 
 ## 🛠️ Installation
 
@@ -100,7 +99,7 @@ python youtube_audio_splitter.py "URL" tracks.txt -k
 | `tracklist` | Text file with timestamps | Required |
 | `-o, --output-dir` | Output directory name | `output` |
 | `-q, --quality` | MP3 bitrate (128/192/256/320) | `320` |
-| `-k, --keep-original` | Keep the complete audio as `<video title> (original).mp3` in the output directory | `False` |
+| `-k, --keep-original` | Keep the complete audio as `<video title> (original)<native extension>` in the output directory | `False` |
 
 If any track can't be saved, the complete audio is kept in the output directory even
 without `-k`, and the script exits with code 1. This includes tracks that start after the
@@ -111,7 +110,7 @@ end of the audio and tracks with duplicate timestamps. An existing original is n
 
 1. **320kbps** is the maximum quality for MP3
 2. Not all YouTube videos have audio quality sufficient to justify 320kbps
-3. yt-dlp will always download the best available quality and convert to the specified bitrate
+3. yt-dlp downloads the best available audio in its native format, and each track is encoded once to MP3 by FFmpeg at the specified bitrate
 4. For music, 320kbps is ideal; for podcasts or narration, 192kbps may be sufficient
 
 ## 📝 Tracklist Format
@@ -229,8 +228,7 @@ This tool is for personal use only. Please respect copyright laws and YouTube's 
 ## 🙏 Acknowledgments
 
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) - YouTube downloading backend
-- [pydub](https://github.com/jiaaro/pydub) - Audio processing
-- [FFmpeg](https://ffmpeg.org/) - Audio conversion
+- [FFmpeg](https://ffmpeg.org/) - Audio cutting and encoding
 
 ---
 

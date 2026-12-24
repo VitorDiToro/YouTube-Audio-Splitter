@@ -7,12 +7,13 @@ import youtube_audio_splitter as yas
 
 
 class FakeYDL:
-    """Fake yt_dlp.YoutubeDL: records options and writes the expected .mp3."""
+    """Fake yt_dlp.YoutubeDL: records options and writes a native .webm file."""
 
     instances: list["FakeYDL"] = []
     error: Exception | None = None
     create_file: bool = True
     title: str | None = "Fake"
+    filepath_in_info: bool = True
 
     def __init__(self, opts: dict):
         self.opts = opts
@@ -24,13 +25,19 @@ class FakeYDL:
     def __exit__(self, *exc):
         return False
 
+    def prepare_filename(self, info: dict) -> str:
+        return self.opts["outtmpl"] % {"ext": "webm"}
+
     def extract_info(self, url: str, download: bool):
         if FakeYDL.error is not None:
             raise FakeYDL.error
+        path = self.prepare_filename({})
         if FakeYDL.create_file:
-            path = self.opts["outtmpl"] % {"ext": "mp3"}
-            Path(path).write_bytes(b"fake mp3")
-        return {"title": FakeYDL.title}
+            Path(path).write_bytes(b"fake webm")
+        info = {"title": FakeYDL.title}
+        if FakeYDL.filepath_in_info:
+            info["requested_downloads"] = [{"filepath": path}]
+        return info
 
 
 @pytest.fixture
@@ -39,6 +46,7 @@ def fake_ydl(monkeypatch):
     FakeYDL.error = None
     FakeYDL.create_file = True
     FakeYDL.title = "Fake"
+    FakeYDL.filepath_in_info = True
     monkeypatch.setattr(yas.yt_dlp, "YoutubeDL", FakeYDL)
     monkeypatch.setattr(
         yas, "youtube_runtime_options", lambda: {"js_runtimes": {"node": {"path": "node"}}}
@@ -51,10 +59,10 @@ def base(tmp_path) -> str:
     return str(tmp_path / "audio_temp")
 
 
-def test_returns_mp3_path_and_title(fake_ydl, base):
+def test_returns_native_path_and_title(fake_ydl, base):
     audio_file, title = yas.download_audio("u", output_path=base)
 
-    assert audio_file == base + ".mp3"
+    assert audio_file == base + ".webm"
     assert Path(audio_file).exists()
     assert title == "Fake"
 
@@ -71,14 +79,14 @@ def test_percent_sign_in_output_dir(fake_ydl, tmp_path):
 
     audio_file, _ = yas.download_audio("u", output_path=str(folder / "audio_temp"))
 
-    assert Path(audio_file) == folder / "audio_temp.mp3"
+    assert Path(audio_file) == folder / "audio_temp.webm"
     assert Path(audio_file).exists()
 
 
 def test_cleanup_only_touches_temp_files(fake_ydl, base, tmp_path):
     partial = tmp_path / "audio_temp.webm.part"
     partial.write_bytes(b"old")
-    kept = tmp_path / "Fake (original).mp3"
+    kept = tmp_path / "Fake (original).webm"
     kept.write_bytes(b"kept")
 
     yas.download_audio("u", output_path=base)
@@ -88,12 +96,22 @@ def test_cleanup_only_touches_temp_files(fake_ydl, base, tmp_path):
 
 
 def test_passes_expected_options(fake_ydl, base):
-    yas.download_audio("u", output_path=base, quality="192")
+    yas.download_audio("u", output_path=base)
 
     opts = fake_ydl.instances[0].opts
     assert opts["noplaylist"] is True
-    assert opts["postprocessors"][0]["preferredquality"] == "192"
+    assert opts["format"] == "bestaudio/best"
+    assert "postprocessors" not in opts
     assert "node" in opts["js_runtimes"]
+
+
+def test_falls_back_to_prepare_filename(fake_ydl, base):
+    fake_ydl.filepath_in_info = False
+
+    audio_file, _ = yas.download_audio("u", output_path=base)
+
+    assert audio_file == base + ".webm"
+    assert Path(audio_file).exists()
 
 
 def test_removes_stale_temp_files(fake_ydl, base, capsys):
@@ -102,9 +120,9 @@ def test_removes_stale_temp_files(fake_ydl, base, capsys):
 
     yas.download_audio("u", output_path=base)
 
-    assert not Path(base + ".webm").exists()
+    assert not Path(base + ".mp3").exists()
     assert not Path(base + ".m4a").exists()
-    assert Path(base + ".mp3").read_bytes() == b"fake mp3"
+    assert Path(base + ".webm").read_bytes() == b"fake webm"
     stdout = capsys.readouterr().out
     for ext in (".mp3", ".webm", ".m4a"):
         assert f"Removing existing temporary file: {base}{ext}" in stdout

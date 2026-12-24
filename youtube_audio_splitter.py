@@ -9,12 +9,12 @@ import io
 import os
 import re
 import shutil
+import subprocess
 import sys
 from importlib.util import find_spec
 from pathlib import Path
 
 import yt_dlp
-from pydub import AudioSegment
 
 
 def sanitize_filename(filename: str) -> str:
@@ -155,11 +155,10 @@ def youtube_runtime_options() -> dict:
     return {"js_runtimes": runtimes}
 
 
-def download_audio(
-    url: str, output_path: str = "audio_temp", quality: str = "320"
-) -> tuple[str, str]:
+def download_audio(url: str, output_path: str = "audio_temp") -> tuple[str, str]:
     """
-    Downloads audio from YouTube using yt-dlp (ONLY ONCE)
+    Downloads the native bestaudio stream from YouTube using yt-dlp (ONLY ONCE)
+    No MP3 conversion happens here: each track is encoded once during splitting
     Returns the path of the downloaded file and the video title
     """
     runtime_options = youtube_runtime_options()
@@ -174,13 +173,6 @@ def download_audio(
         **runtime_options,
         "noplaylist": True,
         "format": "bestaudio/best",
-        "postprocessors": [
-            {
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": "mp3",
-                "preferredquality": quality,
-            }
-        ],
         # "%" is special in yt-dlp templates, and the path includes the user's folder
         "outtmpl": f"{output_path.replace('%', '%%')}.%(ext)s",
         "quiet": False,
@@ -196,13 +188,17 @@ def download_audio(
 
     print(f"\n{'=' * 60}")
     print(f"Downloading audio from: {url}")
-    print(f"Quality: MP3 {quality}kbps")
     print(f"{'=' * 60}\n")
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=True)
             video_title = info.get("title") or "Unknown"
+            downloads = info.get("requested_downloads") or []
+            if downloads and downloads[0].get("filepath"):
+                audio_file = downloads[0]["filepath"]
+            else:
+                audio_file = ydl.prepare_filename(info)
             print(f"\nVideo title: {video_title}")
     except yt_dlp.utils.DownloadError as e:
         raise RuntimeError(
@@ -214,9 +210,6 @@ def download_audio(
             "if HTTP 403 persists, YouTube may require authentication or restrict your network."
         ) from e
 
-    # The file will be saved as output_path.mp3
-    audio_file = f"{output_path}.mp3"
-
     if not os.path.exists(audio_file):
         raise FileNotFoundError(f"Audio file not found after download: {audio_file}")
 
@@ -226,6 +219,31 @@ def download_audio(
     return audio_file, video_title
 
 
+def probe_duration_ms(audio_file: str) -> int:
+    """Returns the duration of an audio file in milliseconds using ffprobe."""
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                audio_file,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except FileNotFoundError as e:
+        raise RuntimeError("ffprobe not found. Install FFmpeg and add it to PATH.") from e
+    except subprocess.CalledProcessError as e:
+        raise RuntimeError((e.stderr or str(e)).strip()) from e
+    return round(float(result.stdout.strip()) * 1000)
+
+
 def split_audio(
     audio_file: str,
     tracks: list[tuple[int, str]],
@@ -233,7 +251,9 @@ def split_audio(
     bitrate: str = "320k",
 ) -> int:
     """
-    Splits the SINGLE downloaded audio file into separate tracks based on timestamps
+    Splits the SINGLE downloaded audio file into separate tracks using FFmpeg
+    Each track is read from the source and encoded to MP3 once, without loading
+    the whole file in memory
     All output files are saved in the specified output directory
     Returns the number of tracks that were NOT saved
     """
@@ -242,15 +262,12 @@ def split_audio(
     output_path.mkdir(parents=True, exist_ok=True)
     print(f"\nOutput directory: {output_path.absolute()}")
 
-    print(f"\nLoading audio file: {audio_file}")
-    print("This may take a moment for large files...")
-
+    print(f"\nReading audio file: {audio_file}")
     try:
-        audio = AudioSegment.from_mp3(audio_file)
+        total_duration = probe_duration_ms(audio_file)
     except Exception as e:
-        raise Exception(f"Failed to load audio file: {str(e)}") from e
+        raise Exception(f"Failed to load audio file: {e}") from e
 
-    total_duration = len(audio)
     print(
         f"Total duration: {total_duration // 1000}s "
         f"({total_duration // 60000}m {(total_duration // 1000) % 60}s)"
@@ -285,23 +302,44 @@ def split_audio(
             print(f"Warning: Track {i + 1} has invalid duration. Skipping.")
             continue
 
-        # Extract the segment
-        segment = audio[start_ms:end_ms]
-
         # Create output filename with track number prefix
         output_filename = os.path.join(output_dir, f"{i + 1:02d} - {track_name}.mp3")
 
-        # Save the segment
+        # Cut the segment and encode it once: -ss seeks, -t bounds the output
+        command = [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{start_ms / 1000:.3f}",
+            "-i",
+            audio_file,
+            "-vn",
+            "-map_metadata",
+            "-1",
+            "-t",
+            f"{duration_ms / 1000:.3f}",
+            "-codec:a",
+            "libmp3lame",
+            "-b:a",
+            bitrate,
+            "-y",
+            output_filename,
+        ]
+
         print(f"Track {i + 1}/{len(tracks)}: {track_name}")
         print(f"  Duration: {duration_ms // 1000}s")
         print(f"  Saving as: {output_filename}")
 
         try:
-            segment.export(output_filename, format="mp3", bitrate=bitrate)
+            subprocess.run(command, check=True, capture_output=True, text=True)
             successful_tracks += 1
             print("  ✓ Saved successfully\n")
-        except Exception as e:
-            print(f"  ✗ Error saving track: {str(e)}\n")
+        except subprocess.CalledProcessError as e:
+            print(f"  ✗ Error saving track: {(e.stderr or str(e)).strip()}\n")
+        except FileNotFoundError:
+            print("  ✗ Error saving track: ffmpeg not found. Install FFmpeg and add it to PATH.\n")
 
     print(f"{'=' * 60}")
     print(f"Process completed! {successful_tracks}/{len(tracks)} tracks saved.")
@@ -314,17 +352,19 @@ def split_audio(
 def keep_original(audio_file: str, title: str) -> str:
     """
     Renames the downloaded audio after the video title, never overwriting a file
+    Keeps the native extension of the downloaded file
     Returns the new path
     """
+    source = Path(audio_file)
+    suffix = source.suffix or ".mp3"
     # Linux limits file names to 255 bytes; leave room for the suffix
     short_title = title.encode("utf-8")[:200].decode("utf-8", errors="ignore")
     name = f"{sanitize_filename(short_title)} (original)"
 
-    source = Path(audio_file)
-    target = source.with_name(f"{name}.mp3")
+    target = source.with_name(f"{name}{suffix}")
     copy_number = 2
     while target.exists():
-        target = source.with_name(f"{name} ({copy_number}).mp3")
+        target = source.with_name(f"{name} ({copy_number}){suffix}")
         copy_number += 1
 
     source.rename(target)
@@ -384,9 +424,7 @@ Tracklist format (tracks.txt):
         print("\nStep 2: Downloading audio from YouTube (this happens only once)...")
         output_dir = Path(args.output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
-        audio_file, title = download_audio(
-            args.url, output_path=str(output_dir / "audio_temp"), quality=args.quality
-        )
+        audio_file, title = download_audio(args.url, output_path=str(output_dir / "audio_temp"))
         print("✓ Download completed!")
 
         # 3. Split the audio into tracks
