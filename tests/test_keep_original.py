@@ -33,6 +33,17 @@ def test_never_overwrites_an_existing_original(audio, tmp_path):
     assert second.read_bytes() == b"second"
 
 
+def test_keeps_native_extension(tmp_path):
+    source = tmp_path / "audio_temp.webm"
+    source.write_bytes(b"native")
+
+    result = yas.keep_original(str(source), "Album")
+
+    assert Path(result) == tmp_path / "Album (original).webm"
+    assert Path(result).read_bytes() == b"native"
+    assert not source.exists()
+
+
 def test_long_multibyte_title_fits_file_name_limit(audio):
     result = Path(yas.keep_original(str(audio), "音" * 100))
 
